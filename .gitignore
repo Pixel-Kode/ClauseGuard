@@ -1,0 +1,26 @@
+# Python environments & caches
+.venv/
+venv/
+__pycache__/
+*.py[cod]
+*$py.class
+.pytest_cache/
+
+# Local SQLite databases & env files
+*.db
+*.sqlite
+*.sqlite3
+.env
+.env.*
+
+# Node / Frontend build outputs
+frontend/node_modules/
+frontend/dist/
+
+# ML large datasets & model checkpoints
+ml/data/
+ml/checkpoints/
+
+# OS / Editor
+.DS_Store
+Thumbs.db

@@ -1,0 +1,182 @@
+"""SQLAlchemy ORM models and Pydantic schemas for ClauseGuard HITL."""
+
+from __future__ import annotations
+
+from datetime import datetime, timezone
+from typing import List, Optional
+
+from pydantic import BaseModel, Field
+from sqlalchemy import Boolean, Column, DateTime, Float, ForeignKey, Integer, String, Text
+from sqlalchemy.orm import relationship
+
+from backend.database import Base
+
+
+def utcnow() -> datetime:
+    return datetime.now(timezone.utc)
+
+
+class Contract(Base):
+    """Represents an uploaded or pasted NDA / Vendor contract."""
+
+    __tablename__ = "contracts"
+
+    id = Column(Integer, primary_key=True, index=True)
+    title = Column(String(255), nullable=False)
+    contract_type = Column(String(64), nullable=False, default="Mutual NDA")
+    raw_text = Column(Text, nullable=False)
+    confidence_threshold = Column(Float, nullable=False, default=0.85)
+    inference_mode = Column(String(32), nullable=False, default="instant")
+    is_seed_history = Column(Boolean, nullable=False, default=False)
+    created_at = Column(DateTime(timezone=True), default=utcnow, nullable=False)
+
+    clauses = relationship(
+        "Clause",
+        back_populates="contract",
+        cascade="all, delete-orphan",
+        order_by="Clause.clause_index",
+    )
+
+
+class Clause(Base):
+    """Represents a single parsed clause and its AI/SME triage state."""
+
+    __tablename__ = "clauses"
+
+    id = Column(Integer, primary_key=True, index=True)
+    contract_id = Column(Integer, ForeignKey("contracts.id", ondelete="CASCADE"), nullable=False, index=True)
+    clause_index = Column(Integer, nullable=False)
+    heading = Column(String(255), nullable=False, default="")
+    text = Column(Text, nullable=False)
+
+    risk_category = Column(String(128), nullable=False)
+    raw_predicted_level = Column(String(16), nullable=False)  # Green | Red
+    predicted_level = Column(String(16), nullable=False)      # Green | Red | Amber (after threshold)
+    confidence = Column(Float, nullable=False)
+    top_predictions_json = Column(Text, nullable=False, default="[]")
+    explanation = Column(Text, nullable=False, default="")
+    fallback_clause = Column(Text, nullable=False, default="")
+
+    triage_status = Column(String(32), nullable=False, default="auto_approved")
+    escalated_manually = Column(Boolean, nullable=False, default=False)
+    escalation_reason = Column(String(32), nullable=True)
+
+    sme_verdict = Column(String(64), nullable=True)
+    sme_notes = Column(Text, nullable=True)
+    sme_redline_text = Column(Text, nullable=True)
+    final_level = Column(String(16), nullable=False)  # Green | Red | Amber
+    reviewed_at = Column(DateTime(timezone=True), nullable=True)
+
+    contract = relationship("Contract", back_populates="clauses")
+
+
+class SMEReviewLog(Base):
+    """Audit and evaluation log tracking AI predictions vs. Legal SME ground-truth verdicts."""
+
+    __tablename__ = "sme_review_logs"
+
+    id = Column(Integer, primary_key=True, index=True)
+    clause_id = Column(Integer, ForeignKey("clauses.id", ondelete="SET NULL"), nullable=True, index=True)
+    contract_title = Column(String(255), nullable=False)
+    contract_type = Column(String(64), nullable=False)
+    clause_text = Column(Text, nullable=False)
+    clause_category = Column(String(128), nullable=False)
+
+    ai_predicted_level = Column(String(16), nullable=False)  # Green | Red | Amber
+    ai_raw_level = Column(String(16), nullable=False)        # Green | Red
+    ai_confidence = Column(Float, nullable=False)
+    escalation_reason = Column(String(32), nullable=False, default="low_confidence")
+
+    sme_verdict = Column(String(64), nullable=False)            # Approve (Safe) | Reject (High Risk) | Request Redline
+    sme_ground_truth_level = Column(String(16), nullable=False) # Green | Red | Amber
+    sme_notes = Column(Text, nullable=False, default="")
+    agreed_with_ai = Column(Boolean, nullable=False)
+    reviewed_at = Column(DateTime(timezone=True), default=utcnow, nullable=False)
+
+
+# --- Pydantic Schemas ---
+
+
+class TopPrediction(BaseModel):
+    category: str
+    risk_level: str
+    probability: float
+
+
+class ClauseResponse(BaseModel):
+    id: int
+    contract_id: int
+    clause_index: int
+    heading: str
+    text: str
+    risk_category: str
+    raw_predicted_level: str
+    predicted_level: str
+    confidence: float
+    top_predictions: List[TopPrediction]
+    explanation: str
+    fallback_clause: str
+    triage_status: str
+    escalated_manually: bool
+    escalation_reason: Optional[str] = None
+    sme_verdict: Optional[str] = None
+    sme_notes: Optional[str] = None
+    sme_redline_text: Optional[str] = None
+    final_level: str
+    reviewed_at: Optional[datetime] = None
+
+
+class ContractSummary(BaseModel):
+    total_clauses: int
+    auto_approved_green: int
+    high_risk_red: int
+    escalated_amber: int
+    pending_sme: int
+    sme_resolved: int
+
+
+class ContractResponse(BaseModel):
+    id: int
+    title: str
+    contract_type: str
+    raw_text: str
+    confidence_threshold: float
+    inference_mode: str
+    created_at: datetime
+    summary: ContractSummary
+    clauses: List[ClauseResponse]
+
+
+class AnalyzeTextRequest(BaseModel):
+    title: str = Field(default="Uploaded Contract", min_length=1, max_length=255)
+    contract_type: str = Field(default="Mutual NDA")
+    text: str = Field(..., min_length=20)
+    confidence_threshold: float = Field(default=0.85, ge=0.5, le=0.99)
+
+
+class ThresholdUpdateRequest(BaseModel):
+    confidence_threshold: float = Field(ge=0.5, le=0.99)
+
+
+class EscalateClausesRequest(BaseModel):
+    clause_ids: List[int] = Field(..., min_length=1)
+    reason: str = Field(default="manual_flag")
+
+
+class SMEReviewSubmitRequest(BaseModel):
+    verdict: str  # "Approve (Safe)" | "Reject (High Risk)" | "Request Redline"
+    notes: str = Field(default="")
+    redline_text: Optional[str] = Field(default=None)
+
+
+class SMEQueueItem(BaseModel):
+    clause: ClauseResponse
+    contract_title: str
+    contract_type: str
+    confidence_threshold: float
+    previous_clause_text: Optional[str] = None
+    next_clause_text: Optional[str] = None
+
+
+class ModelModeRequest(BaseModel):
+    mode: str  # "instant" | "legalbert"
