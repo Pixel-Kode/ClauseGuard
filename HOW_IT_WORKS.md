@@ -75,9 +75,9 @@ ClauseGuard HITL is structured as a decoupled full-stack system with zero-CORS S
 ### 2.2 Risk Taxonomy & Dataset Mapping
 
 #### Unified 9-Class Taxonomy (`backend/seed_data.py`)
-ClauseGuard consolidates NDA and commercial MSA risk screening into $K = 9$ mutually exclusive categories mapped to default binary risk dispositions $r(k) \in \{\text{Green}, \text{Red}\}$:
+ClauseGuard consolidates NDA and commercial MSA risk screening into $`K = 9`$ mutually exclusive categories mapped to default binary risk dispositions $`r(k) \in \{\text{Green}, \text{Red}\}`$:
 
-| Category ($k$) | Default Risk $r(k)$ | Instant Seed Count | Representative Legal Signal |
+| Category ($`k`$) | Default Risk $`r(k)`$ | Instant Seed Count | Representative Legal Signal |
 | :--- | :---: | :---: | :--- |
 | `Standard / Safe` | Green | 15 | Mutual 12-month liability caps, severability, force majeure, 30-day termination for convenience |
 | `Confidentiality Scope` | Green | 10 | Standard public-domain/prior-knowledge exclusions, reasonable care, 3–5 yr survival |
@@ -93,7 +93,7 @@ ClauseGuard consolidates NDA and commercial MSA risk screening into $K = 9$ mutu
 #### Public Benchmark Integration (`ml/dataset_prep.py`)
 When preparing data for `Legal-BERT` training (`python -m ml.dataset_prep --source all`):
 1. **ContractNLI (`kiddothe2b/contract-nli`):** Consists of 607 NDAs paired with 17 NLI hypotheses. Premises labeled *Entailment* (`0`) or *Contradiction* (`1`) are mapped via `CONTRACTNLI_MAP` (mapping `nda-1..17` hypothesis IDs to `Confidentiality Scope`, `Perpetual Data License`, `IP Ownership & Assignment`, `Non-Compete / Exclusivity`, `Governing Law & Venue`, and `Standard / Safe`).
-2. **CUAD (`theatticusproject/cuad`):** Consists of 510 commercial contracts across 41 QA-formatted clause labels. Non-empty answer spans are mapped via `CUAD_TO_CLAUSEGUARD` (e.g., *Uncapped Liability* $\to$ `Uncapped Liability`, *Cap On Liability* $\to$ `Standard / Safe`, *Irrevocable Or Perpetual License* $\to$ `Perpetual Data License`, *Renewal Term* / *Notice Period To Terminate Renewal* $\to$ `Auto-Renewal`).
+2. **CUAD (`theatticusproject/cuad`):** Consists of 510 commercial contracts across 41 QA-formatted clause labels. Non-empty answer spans are mapped via `CUAD_TO_CLAUSEGUARD` (e.g., *Uncapped Liability* → `Uncapped Liability`, *Cap On Liability* → `Standard / Safe`, *Irrevocable Or Perpetual License* → `Perpetual Data License`, *Renewal Term* / *Notice Period To Terminate Renewal* → `Auto-Renewal`).
 3. **Stratified Splitting:** `build_splits()` partitions records per label into **70% train / 15% validation / 15% test** (`val_ratio=0.15`, `test_ratio=0.15`, `seed=42`).
 
 ---
@@ -101,63 +101,92 @@ When preparing data for `Legal-BERT` training (`python -m ml.dataset_prep --sour
 ### 2.3 Mathematical Foundations
 
 #### A. Instant Mode: Sublinear TF-IDF + Balanced Multinomial Logistic Regression
-Given a clause document $d$, `TfidfVectorizer` extracts unigrams and bigrams (`ngram_range=(1, 2)`, `max_features=8000`, English stop-word removal) with sublinear term frequency scaling:
+Given a clause document $`d`$, `TfidfVectorizer` extracts unigrams and bigrams (`ngram_range=(1, 2)`, `max_features=8000`, English stop-word removal) with sublinear term frequency scaling:
 
-$$\text{tf}(t, d) = \begin{cases} 1 + \ln(f_{t,d}) & \text{if } f_{t,d} > 0 \\ 0 & \text{otherwise} \end{cases}, \qquad \text{idf}(t) = \ln\!\left(\frac{1 + N}{1 + \text{df}(t)}\right) + 1$$
+```math
+\text{tf}(t, d) = \begin{cases} 1 + \ln(f_{t,d}) & \text{if } f_{t,d} > 0 \\ 0 & \text{otherwise} \end{cases}, \qquad \text{idf}(t) = \ln\!\left(\frac{1 + N}{1 + \text{df}(t)}\right) + 1
+```
 
-Each document vector is $L_2$-normalized ($\|\mathbf{x}\|_2 = 1$). On startup (`_fit_instant_model`), a regularized multinomial logistic regression classifier (`C=7.5`, `class_weight='balanced'`) solves:
+Each document vector is $`L_2`$-normalized ($`\|\mathbf{x}\|_2 = 1`$). On startup (`_fit_instant_model`), a regularized multinomial logistic regression classifier (`C=7.5`, `class_weight='balanced'`) solves:
 
-$$\min_{\mathbf{W}, \mathbf{b}} \frac{1}{2}\|\mathbf{W}\|_F^2 + C \sum_{i=1}^{N} w_{y_i} \left[ -z_{i, y_i} + \ln \sum_{k=1}^{K} \exp(z_{i, k}) \right], \quad z_{i, k} = \mathbf{w}_k^\top \mathbf{x}_i + b_k$$
+```math
+\min_{\mathbf{W}, \mathbf{b}} \frac{1}{2}\|\mathbf{W}\|_F^2 + C \sum_{i=1}^{N} w_{y_i} \left[ -z_{i, y_i} + \ln \sum_{k=1}^{K} \exp(z_{i, k}) \right], \qquad z_{i, k} = \mathbf{w}_k^\top \mathbf{x}_i + b_k
+```
 
-where balanced class weights $w_k = \frac{N}{K \cdot N_k}$ prevent majority categories (`Standard / Safe`) from dominating rarer Red classes.
+where balanced class weights $`w_k = \frac{N}{K \cdot N_k}`$ prevent majority categories (`Standard / Safe`) from dominating rarer Red classes.
 
 #### B. Temperature-Scaled Softmax & Lexical Ambiguity Damping (Instant Mode)
-Linear classifiers on small high-dimensional TF-IDF corpora exhibit compressed logit margins. Instant mode applies temperature scaling with base temperature $T_0 = 0.36$:
+Linear classifiers on small high-dimensional TF-IDF corpora exhibit compressed logit margins. Instant mode applies temperature scaling with base temperature $`T_0 = 0.36`$:
 
-$$P(y = k \mid \mathbf{x}) = \frac{\exp(z_k / T_{\text{eff}})}{\sum_{j=1}^{K} \exp(z_j / T_{\text{eff}})}$$
+```math
+P(y = k \mid \mathbf{x}) = \frac{\exp(z_k / T_{\text{eff}})}{\sum_{j=1}^{K} \exp(z_j / T_{\text{eff}})}
+```
 
-Crucially, to prevent overconfidence on syntactically hedged or dual-polarity clauses (e.g., *"residuals in unaided memory... subject to contextual interpretation"* or *"cached telemetry... unless Customer objects within ten days"*), `_predict_instant_probs()` computes an ambiguity hit count $m \in \mathbb{Z}_{\ge 0}$ against `AMBIGUITY_PATTERNS` and a mixed-polarity indicator $\mathbb{I}_{\text{mix}} \in \{0, 1\}$ (co-occurrence of strong risk terms like `unlimited`/`perpetual`/`indemnif` with carve-out/mitigating terms like `except`/`reasonable`/`archival`). When $m > 0$ or mixed signals appear, the effective temperature is smoothed upward:
+Crucially, to prevent overconfidence on syntactically hedged or dual-polarity clauses (e.g., *"residuals in unaided memory... subject to contextual interpretation"* or *"cached telemetry... unless Customer objects within ten days"*), `_predict_instant_probs()` computes an ambiguity hit count $`m \in \mathbb{Z}_{\ge 0}`$ against `AMBIGUITY_PATTERNS` and a mixed-polarity indicator $`\mathbb{I}_{\text{mix}} \in \{0, 1\}`$ (co-occurrence of strong risk terms like `unlimited`/`perpetual`/`indemnif` with carve-out/mitigating terms like `except`/`reasonable`/`archival`). When $`m > 0`$ or mixed signals appear, the effective temperature is smoothed upward:
 
-$$T_{\text{eff}} = T_0 \cdot \left(1 + 0.45 \cdot \min(m, 3) + 0.25 \cdot \mathbb{I}_{\text{mix}}\right)$$
+```math
+T_{\text{eff}} = T_0 \cdot \left(1 + 0.45 \cdot \min(m, 3) + 0.25 \cdot \mathbb{I}_{\text{mix}}\right)
+```
 
-Increasing $T_{\text{eff}}$ increases the Shannon entropy $H(P) = -\sum_k p_k \ln p_k$ of the predictive distribution. Additionally, if $m \ge 1$ and $\max_k p_k \ge 0.84$, the excess probability mass above $0.76$ is redistributed uniformly across the remaining $K - 1$ classes, ensuring genuinely ambiguous clauses fall below the default $\tau = 0.85$ automation threshold and route to the SME.
+Increasing $`T_{\text{eff}}`$ increases the Shannon entropy $`H(P) = -\sum_k p_k \ln p_k`$ of the predictive distribution. Additionally, if $`m \ge 1`$ and $`\max_k p_k \ge 0.84`$, the excess probability mass above $`0.76`$ is redistributed uniformly across the remaining $`K - 1`$ classes, ensuring genuinely ambiguous clauses fall below the default $`\tau = 0.85`$ automation threshold and route to the SME.
 
 #### C. Deep Learning Mode: Fine-Tuning `Legal-BERT` + Post-Hoc Temperature Scaling
-In `ml/train_model.py`, `nlpaueb/legal-bert-base-uncased` (12-layer Transformer encoder, 768 hidden dimension, pre-trained on 12 GB of English legal text) is attached to a $K$-way linear classification head over the `[CLS]` token representation $\mathbf{h}_{\text{[CLS]}} \in \mathbb{R}^{768}$:
+In `ml/train_model.py`, `nlpaueb/legal-bert-base-uncased` (12-layer Transformer encoder, 768 hidden dimension, pre-trained on 12 GB of English legal text) is attached to a $`K`$-way linear classification head over the `[CLS]` token representation $`\mathbf{h}_{\text{[CLS]}} \in \mathbb{R}^{768}`$:
 
-$$\mathbf{z} = \mathbf{W}_{\text{head}} \mathbf{h}_{\text{[CLS]}} + \mathbf{b}_{\text{head}}$$
+```math
+\mathbf{z} = \mathbf{W}_{\text{head}} \mathbf{h}_{\text{[CLS]}} + \mathbf{b}_{\text{head}}
+```
 
-Training minimizes **inverse-frequency weighted cross-entropy** using AdamW ($\text{lr} = 2 \times 10^{-5}$, weight decay $= 0.01$), cosine decay with 10% linear warmup, and gradient clipping ($\|\nabla\|_2 \le 1.0$). Checkpoint selection optimizes **validation Macro-F1** so minority high-risk clauses weigh equally with safe clauses.
+Training minimizes **inverse-frequency weighted cross-entropy** using AdamW ($`\text{lr} = 2 \times 10^{-5}`$, weight decay $`= 0.01`$), cosine decay with 10% linear warmup, and gradient clipping ($`\|\nabla\|_2 \le 1.0`$). Checkpoint selection optimizes **validation Macro-F1** so minority high-risk clauses weigh equally with safe clauses.
 
-Because deep neural networks are typically miscalibrated (overconfident even on out-of-distribution inputs; Guo et al., 2017), `fit_temperature_scaling()` freezes all network parameters after training and optimizes a single scalar temperature $T^* \in [0.1, 5.0]$ on held-out validation logits $\mathbf{Z}_{\text{val}}$ using L-BFGS-B to minimize **Negative Log-Likelihood (NLL)**:
+Because deep neural networks are typically miscalibrated (overconfident even on out-of-distribution inputs; Guo et al., 2017), `fit_temperature_scaling()` freezes all network parameters after training and optimizes a single scalar temperature $`T^* \in [0.1, 5.0]`$ on held-out validation logits $`\mathbf{Z}_{\text{val}}`$ using L-BFGS-B to minimize **Negative Log-Likelihood (NLL)**:
 
-$$T^* = \arg\min_{T \in [0.1, 5.0]} \left[ -\frac{1}{|\mathcal{D}_{\text{val}}|} \sum_{i \in \mathcal{D}_{\text{val}}} \ln \frac{\exp(z_{i, y_i} / T)}{\sum_{k=1}^{K} \exp(z_{i, k} / T)} \right]$$
+```math
+T^* = \arg\min_{T \in [0.1, 5.0]} \left[ -\frac{1}{|\mathcal{D}_{\text{val}}|} \sum_{i \in \mathcal{D}_{\text{val}}} \ln \frac{\exp(z_{i, y_i} / T)}{\sum_{k=1}^{K} \exp(z_{i, k} / T)} \right]
+```
 
-Calibration quality is measured on the test split via **Expected Calibration Error (ECE)** across $B = 10$ uniform probability bins $B_b = \left(\frac{b-1}{B}, \frac{b}{B}\right]$:
+Calibration quality is measured on the test split via **Expected Calibration Error (ECE)** across $`B = 10`$ uniform probability bins $`B_b = \left(\frac{b-1}{B}, \frac{b}{B}\right]`$:
 
-$$\text{ECE} = \sum_{b=1}^{B} \frac{|B_b|}{n} \left| \text{acc}(B_b) - \text{conf}(B_b) \right|$$
+```math
+\text{ECE} = \sum_{b=1}^{B} \frac{|B_b|}{n} \left| \text{acc}(B_b) - \text{conf}(B_b) \right|
+```
 
-where $\text{acc}(B_b) = \frac{1}{|B_b|}\sum_{i \in B_b} \mathbb{I}[\hat{y}_i = y_i]$ and $\text{conf}(B_b) = \frac{1}{|B_b|}\sum_{i \in B_b} \hat{c}_i$. The optimal $T^*$ is persisted in `ml/checkpoints/legalbert_clauseguard/temperature.json` and applied at inference time.
+where $`\text{acc}(B_b) = \frac{1}{|B_b|}\sum_{i \in B_b} \mathbb{I}[\hat{y}_i = y_i]`$ and $`\text{conf}(B_b) = \frac{1}{|B_b|}\sum_{i \in B_b} \hat{c}_i`$. The optimal $`T^*`$ is persisted in `ml/checkpoints/legalbert_clauseguard/temperature.json` and applied at inference time.
 
 #### D. Selective Prediction & HITL Confidence Routing (Chow's Rejection Rule)
-Let $\hat{k} = \arg\max_{k \in \{1,\dots,K\}} \hat{p}_k$ be the top predicted category with calibrated confidence $\hat{c} = \hat{p}_{\hat{k}}$, raw risk level $r(\hat{k}) \in \{\text{Green}, \text{Red}\}$, and user-configured confidence threshold $\tau \in [0.50, 0.99]$ (default $\tau = 0.85$). Following Chow's optimal selective classification rule with an abstention option:
+Let $`\hat{k} = \arg\max_{k \in \{1,\dots,K\}} \hat{p}_k`$ be the top predicted category with calibrated confidence $`\hat{c} = \hat{p}_{\hat{k}}`$, raw risk level $`r(\hat{k}) \in \{\text{Green}, \text{Red}\}`$, and user-configured confidence threshold $`\tau \in [0.50, 0.99]`$ (default $`\tau = 0.85`$). Following Chow's optimal selective classification rule with an abstention option:
 
-$$\hat{y}_{\text{routed}}(\mathbf{x}; \tau) = \begin{cases} r(\hat{k}) & \text{if } \hat{c} \ge \tau \quad (\text{auto\_approved or auto\_flagged}) \\ \text{Amber} & \text{if } \hat{c} < \tau \quad (\text{pending\_sme: escalate to Legal SME}) \end{cases}$$
+```math
+\hat{y}_{\text{routed}}(\mathbf{x}; \tau) = \begin{cases} r(\hat{k}) & \text{if } \hat{c} \ge \tau \quad (\text{auto-approved or auto-flagged}) \\ \text{Amber} & \text{if } \hat{c} < \tau \quad (\text{pending SME: escalate to Legal SME}) \end{cases}
+```
 
-Because raw calibrated probabilities and `raw_predicted_level` are persisted in SQLite (`clauses` table), adjusting the slider $\tau$ in the UI (`POST /api/contracts/{id}/threshold`) re-evaluates the threshold inequality in $O(|C|)$ time without re-running model inference, exposing the exact **Automation vs. Escalation trade-off curve**.
+Because raw calibrated probabilities and `raw_predicted_level` are persisted in SQLite (`clauses` table), adjusting the slider $`\tau`$ in the UI (`POST /api/contracts/{id}/threshold`) re-evaluates the threshold inequality in $`O(|C|)`$ time without re-running model inference, exposing the exact **Automation vs. Escalation trade-off curve**.
 
 #### E. Evaluation Metrics (`GET /api/evaluation/metrics`)
 All dashboard metrics are computed live from SQLite (`Clause` and `SMEReviewLog`):
-- **Automation Rate:**
-  $$\text{Automation Rate} = \frac{|\{\text{clause} : \text{triage\_status} \in \{\text{auto\_approved}, \text{auto\_flagged}\}\}|}{|\{\text{all clauses}\}|} \times 100\%$$
-- **AI vs. SME Agreement Rate:** Mapping SME verdicts to ground-truth risk levels (`Approve (Safe)` $\to$ `Green`, `Request Redline` $\to$ `Amber`, `Reject (High Risk)` $\to$ `Red`):
-  $$\text{Agreement Rate} = \frac{1}{|R|} \sum_{i \in R} \mathbb{I}\!\left[\hat{y}_{\text{routed}, i} = y_{\text{SME}, i}\right] \times 100\%$$
-- **3×3 Confusion Matrix:** Joint empirical distribution $M_{u,v} = \sum_{i \in R} \mathbb{I}[\hat{y}_{\text{routed}, i} = u \land y_{\text{SME}, i} = v]$ for $u, v \in \{\text{Green}, \text{Amber}, \text{Red}\}$.
+
+**1. Automation Rate** (share of clauses resolved automatically via `auto_approved` or `auto_flagged` without SME intervention):
+
+```math
+\text{Automation Rate} = \frac{|\{\text{clause} : \text{status} \in \{\text{auto-approved}, \text{auto-flagged}\}\}|}{|\{\text{all clauses}\}|} \times 100\%
+```
+
+**2. AI vs. SME Agreement Rate** (mapping SME verdicts to ground-truth risk levels: `Approve (Safe)` → `Green`, `Request Redline` → `Amber`, `Reject (High Risk)` → `Red`):
+
+```math
+\text{Agreement Rate} = \frac{1}{|R|} \sum_{i \in R} \mathbb{I}\!\left[\hat{y}_{\text{routed}, i} = y_{\text{SME}, i}\right] \times 100\%
+```
+
+**3. 3×3 Confusion Matrix** over $`u, v \in \{\text{Green}, \text{Amber}, \text{Red}\}`$:
+
+```math
+M_{u,v} = \sum_{i \in R} \mathbb{I}\!\left[\hat{y}_{\text{routed}, i} = u \;\land\; y_{\text{SME}, i} = v\right]
+```
 
 ---
 
 ### 2.4 Methodological Scope & Known Limitations (For Academic Discussion)
 1. **Baseline vs. Fine-Tuned Mode:** Instant Mode is intentionally an interpretable, zero-download CPU baseline trained on 71 curated examples plus regex ambiguity heuristics—suitable for immediate system demonstration, not large-scale generalization. Full semantic generalization across unseen phrasing requires running `ml/train_model.py` on the ContractNLI + CUAD splits.
-2. **Single-Label Clause Assumption:** Each segmented clause receives a single dominant risk category (`Softmax` over $K = 9$ classes). Long compound paragraphs containing multiple distinct obligations (e.g., an indemnity combined with a liability cap in one unsplit paragraph) could alternatively be modeled via multi-label `Sigmoid` binary cross-entropy or sentence-level sliding windows.
-3. **Contract-Type Conditioning:** While the UI captures `contract_type` (`Mutual NDA`, `One-Way NDA`, `Vendor MSA`), the current classifier conditions solely on clause text $\mathbf{x}$. Prepending contract metadata (e.g., `[MSA] <clause text>`) as a prompt token is a natural extension so asymmetric terms are weighted differently in One-Way vs. Mutual NDAs.
+2. **Single-Label Clause Assumption:** Each segmented clause receives a single dominant risk category (`Softmax` over $`K = 9`$ classes). Long compound paragraphs containing multiple distinct obligations (e.g., an indemnity combined with a liability cap in one unsplit paragraph) could alternatively be modeled via multi-label `Sigmoid` binary cross-entropy or sentence-level sliding windows.
+3. **Contract-Type Conditioning:** While the UI captures `contract_type` (`Mutual NDA`, `One-Way NDA`, `Vendor MSA`), the current classifier conditions solely on clause text $`\mathbf{x}`$. Prepending contract metadata (e.g., `[MSA] <clause text>`) as a prompt token is a natural extension so asymmetric terms are weighted differently in One-Way vs. Mutual NDAs.
 4. **Feedback Loop / Active Learning:** Currently, SME verdicts are logged to `SMEReviewLog` and exported as CSV for offline evaluation and retraining rather than triggering online gradient updates in production (avoiding catastrophic forgetting or unvetted drift without regression testing).
