@@ -205,7 +205,12 @@ class DualModeInferenceEngine:
         probs = _softmax_with_temperature(logits, self._bert_temperature)
         return {label: float(p) for label, p in zip(self._bert_labels, probs)}
 
-    def predict_clause(self, text: str, confidence_threshold: float = 0.85) -> ClausePrediction:
+    def predict_clause(
+        self,
+        text: str,
+        confidence_threshold: float = 0.85,
+        playbook_rules: Optional[Dict[str, object]] = None,
+    ) -> ClausePrediction:
         """Predict risk category, calibrated confidence, and HITL routing for a single clause."""
         if self.mode == "legalbert" and self._bert_model is not None:
             prob_map = self._predict_legalbert_probs(text)
@@ -216,8 +221,36 @@ class DualModeInferenceEngine:
         top_category, top_prob = sorted_preds[0]
         confidence = round(float(top_prob), 4)
 
+        # Check custom user-created PlaybookRules (keyword matching) if present
+        text_lower = text.lower()
+        matched_custom_rule = None
+        if playbook_rules:
+            for rule in playbook_rules.values():
+                if not getattr(rule, "is_active", True):
+                    continue
+                if getattr(rule, "is_custom", False):
+                    try:
+                        kws = json.loads(getattr(rule, "keywords_json", "[]") or "[]")
+                    except json.JSONDecodeError:
+                        kws = []
+                    hits = sum(1 for kw in kws if kw.strip() and kw.strip().lower() in text_lower)
+                    if hits >= 1:
+                        matched_custom_rule = rule
+                        top_category = rule.category_name
+                        confidence = round(min(0.94, 0.82 + 0.05 * hits), 4)
+                        break
+
         meta = CATEGORY_META.get(top_category, CATEGORY_META["Standard / Safe"])
-        raw_level = meta["default_level"]
+        active_rule = matched_custom_rule or (playbook_rules.get(top_category) if playbook_rules else None)
+
+        if active_rule is not None and getattr(active_rule, "is_active", True):
+            raw_level = str(getattr(active_rule, "default_level", meta["default_level"]))
+            base_explanation = str(getattr(active_rule, "explanation", meta["explanation"]))
+            fallback_text = str(getattr(active_rule, "fallback_clause", meta["fallback"]))
+        else:
+            raw_level = meta["default_level"]
+            base_explanation = meta["explanation"]
+            fallback_text = meta["fallback"]
 
         # HITL Confidence Gate: route uncertain predictions (< threshold) to Amber
         predicted_level = raw_level if confidence >= confidence_threshold else "Amber"
@@ -225,17 +258,21 @@ class DualModeInferenceEngine:
         top_predictions = [
             {
                 "category": cat,
-                "risk_level": CATEGORY_META.get(cat, CATEGORY_META["Standard / Safe"])["default_level"],
+                "risk_level": (
+                    str(getattr(playbook_rules[cat], "default_level"))
+                    if playbook_rules and cat in playbook_rules
+                    else CATEGORY_META.get(cat, CATEGORY_META["Standard / Safe"])["default_level"]
+                ),
                 "probability": round(float(prob), 4),
             }
             for cat, prob in sorted_preds[:3]
         ]
 
-        explanation = meta["explanation"]
+        explanation = base_explanation
         if predicted_level == "Amber":
             explanation = (
                 f"Low AI confidence ({round(confidence * 100, 1)}% < {round(confidence_threshold * 100)}% threshold) "
-                f"for '{top_category}'. Escalated to Legal SME to verify context and edge-case risk. {explanation}"
+                f"for '{top_category}'. Escalated to Legal SME to verify context and edge-case risk. {base_explanation}"
             )
 
         return ClausePrediction(
@@ -245,7 +282,7 @@ class DualModeInferenceEngine:
             confidence=confidence,
             top_predictions=top_predictions,
             explanation=explanation,
-            fallback_clause=meta["fallback"],
+            fallback_clause=fallback_text,
         )
 
 

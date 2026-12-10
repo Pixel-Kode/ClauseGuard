@@ -41,11 +41,12 @@ def get_db() -> Generator[Session, None, None]:
 def init_db() -> None:
     """Create all tables and populate initial historical seed data if empty."""
     from backend import models  # noqa: F401
-    from backend.seed_data import seed_initial_evaluation_data
+    from backend.seed_data import seed_default_playbook_rules, seed_initial_evaluation_data
 
     Base.metadata.create_all(bind=engine)
     db = SessionLocal()
     try:
+        seed_default_playbook_rules(db)
         seed_initial_evaluation_data(db)
     finally:
         db.close()

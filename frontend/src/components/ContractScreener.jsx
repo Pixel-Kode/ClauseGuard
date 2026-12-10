@@ -469,6 +469,84 @@ export default function ContractScreener({
             </div>
           </div>
 
+          {/* Extracted Key Fields (Kira-style) & Portfolio Anomaly Alerts (Luminance-style) */}
+          {(activeContract.extracted_fields?.length > 0 || activeContract.anomalies?.length > 0) && (
+            <div className="grid grid-cols-1 lg:grid-cols-12 gap-4">
+              {activeContract.extracted_fields?.length > 0 && (
+                <div className="lg:col-span-7 rounded-xl border border-slate-200 bg-white p-4 shadow-xs">
+                  <div className="flex items-center justify-between mb-2.5">
+                    <h3 className="text-xs font-bold uppercase tracking-wider text-slate-600">
+                      Extracted Key Fields ({activeContract.extracted_fields.length})
+                    </h3>
+                    <span className="text-[11px] text-slate-400">Click field to jump to clause</span>
+                  </div>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                    {activeContract.extracted_fields.map((field) => (
+                      <button
+                        key={field.id}
+                        type="button"
+                        onClick={() => field.clause_id && selectClause(field.clause_id, 'left')}
+                        className="text-left rounded-lg border border-slate-200 bg-slate-50/70 hover:bg-indigo-50/60 hover:border-indigo-200 p-2.5 transition-colors cursor-pointer"
+                      >
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="text-[11px] font-semibold text-slate-500">
+                            {field.field_name}
+                          </span>
+                          <span className="text-[10px] font-semibold text-indigo-700 tabular-nums">
+                            {Math.round(field.confidence * 100)}%
+                          </span>
+                        </div>
+                        <div className="text-xs font-bold text-slate-900 mt-0.5">
+                          {field.extracted_value}
+                        </div>
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              )}
+
+              {activeContract.anomalies?.length > 0 && (
+                <div className="lg:col-span-5 rounded-xl border border-amber-200 bg-amber-50/40 p-4 shadow-xs">
+                  <h3 className="text-xs font-bold uppercase tracking-wider text-amber-900 mb-2.5">
+                    Anomaly & Playbook Alerts ({activeContract.anomalies.length})
+                  </h3>
+                  <div className="space-y-2 max-h-56 overflow-y-auto">
+                    {activeContract.anomalies.map((anom) => (
+                      <div
+                        key={anom.id}
+                        onClick={() => anom.clause_id && selectClause(anom.clause_id, 'left')}
+                        className={`rounded-lg border p-2.5 text-xs ${
+                          anom.clause_id ? 'cursor-pointer' : ''
+                        } ${
+                          anom.severity === 'High'
+                            ? 'border-rose-200 bg-white'
+                            : 'border-amber-200 bg-white'
+                        }`}
+                      >
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="font-bold text-slate-900">{anom.title}</span>
+                          <span
+                            className={`rounded px-1.5 py-0.5 text-[10px] font-bold ${
+                              anom.severity === 'High'
+                                ? 'bg-rose-100 text-rose-800'
+                                : 'bg-amber-100 text-amber-900'
+                            }`}
+                          >
+                            {anom.anomaly_type}
+                          </span>
+                        </div>
+                        <p className="text-[11px] text-slate-600 mt-0.5">{anom.description}</p>
+                        {anom.baseline_stat && (
+                          <p className="text-[10px] text-slate-400 mt-1">{anom.baseline_stat}</p>
+                        )}
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
+            </div>
+          )}
+
           {/* Split-Screen Triage View */}
           <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
             {/* Left Pane: Full Contract Text with Clickable Highlights */}

@@ -60,4 +60,39 @@ export const api = {
   getReportUrl: (contractId, format = 'md') =>
     `${API_BASE}/contracts/${contractId}/report?format=${format}`,
   getEvaluationCsvUrl: () => `${API_BASE}/evaluation/export`,
+
+  // Playbook Studio
+  getPlaybook: () => request('/playbook'),
+  createPlaybookRule: (payload) =>
+    request('/playbook', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+    }),
+  updatePlaybookRule: (ruleId, payload) =>
+    request(`/playbook/${ruleId}`, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+    }),
+  deletePlaybookRule: (ruleId) =>
+    request(`/playbook/${ruleId}`, { method: 'DELETE' }),
+  resetPlaybook: () => request('/playbook/reset', { method: 'POST' }),
+
+  // Portfolio, Batch ZIP & ExtractedFields
+  getPortfolio: () => request('/portfolio'),
+  uploadPortfolioZip: (formData) =>
+    request('/portfolio/upload-zip', {
+      method: 'POST',
+      body: formData,
+    }),
+  uploadPortfolioBatch: (formData) =>
+    request('/portfolio/upload-batch', {
+      method: 'POST',
+      body: formData,
+    }),
+  loadDemoPortfolio: () => request('/portfolio/load-demo', { method: 'POST' }),
+  getPortfolioCsvUrl: () => `${API_BASE}/portfolio/export`,
+  verifyExtractedField: (fieldId) =>
+    request(`/extracted-fields/${fieldId}/verify`, { method: 'POST' }),
 };

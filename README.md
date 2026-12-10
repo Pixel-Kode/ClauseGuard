@@ -5,17 +5,21 @@
 ---
 
 ## Features
-1. **Contract Screener (Business User View — `/`):**
+1. **Intake Contract Screener (Business User View — `/`):**
    - Upload **PDF** (`pypdf`), **DOCX** (`python-docx`), paste raw contract text, or test immediately with **3 one-click sample contracts**.
    - Adjustable **HITL Confidence Gate** slider (default `85%`) and Contract Type selector (`Mutual NDA`, `One-Way NDA`, `Vendor MSA`).
-   - Interactive **Split-Screen Triage View** with synchronized Green/Red/Amber highlighting, risk explanations, suggested fallback clauses, manual SME escalation, and **Markdown / HTML Redline Risk Report** export.
-2. **Legal SME Review Queue (`/sme-queue`):**
-   - Displays escalated Amber and business-flagged clauses with previous/next clause context, top predicted AI labels + confidence percentages, and verdict controls (**Approve (Safe)**, **Reject (High Risk)**, **Request Redline**).
-3. **Evaluation & Metrics Dashboard (`/evaluation`):**
+   - Interactive **Split-Screen Triage View** with synchronized Green/Red/Amber highlighting, **Extracted Key Fields**, **Anomaly & Playbook Alerts**, risk explanations, suggested fallback clauses, manual SME escalation, and **Markdown / HTML Redline Risk Report** export.
+2. **Portfolio & Batch ZIP Explorer (`/portfolio`):**
+   - Bulk-screen `.zip` archives or multiple PDF/DOCX/TXT contracts at once, inspect a cross-contract **Extracted Fields Comparison Matrix**, review **Portfolio Anomaly Alerts**, and export to **CSV**.
+3. **Playbook Studio (`/playbook`):**
+   - User-editable corporate `PlaybookRule` editor (customize Green/Red stances, fallback wording, `max_notice_days` limits, and custom keyword-triggered rules persisted in SQLite).
+4. **Approval & Legal SME Review Queue (`/sme-queue`):**
+   - Displays escalated Amber, anomaly-flagged, and business-flagged clauses with previous/next clause context, extracted spans (with 1-click verification), top predicted AI labels, and verdict controls (**Approve (Safe)**, **Reject (High Risk)**, **Request Redline**).
+5. **Evaluation & Metrics Dashboard (`/evaluation`):**
    - Live SQLite telemetry pre-seeded with 15 realistic historical SME reviews: Automation Rate, AI vs. SME Agreement Rate, 3x3 Confusion Matrix, Escalation Breakdown by Clause Category, and **CSV Export**.
-4. **Help, User Guide & Model Methodology (`/help`):**
-   - Role-based step-by-step walkthroughs plus full documentation of ContractNLI, CUAD, `nlpaueb/legal-bert-base-uncased`, and post-hoc Temperature Scaling.
-5. **Dual-Mode Inference Engine:**
+6. **Help, User Guide & Model Methodology (`/help` & [HOW_IT_WORKS.md](HOW_IT_WORKS.md)):**
+   - Role-based step-by-step walkthroughs plus full documentation of ContractNLI, CUAD, `nlpaueb/legal-bert-base-uncased`, post-hoc Temperature Scaling, and mathematical foundations.
+7. **Dual-Mode Inference Engine:**
    - **Instant Mode (Default):** Calibrated hybrid TF-IDF + Logistic Regression trained at startup in `< 1s` on CUAD/ContractNLI patterns.
    - **Deep Learning Mode:** Fine-tuned `nlpaueb/legal-bert-base-uncased` via `ml/train_model.py`.
 
@@ -64,12 +68,14 @@ cd frontend; npm run dev
 ## Project Structure
 ```text
 ├── backend/
-│   ├── main.py            # FastAPI endpoints, report/CSV export, static SPA serving
+│   ├── main.py            # FastAPI endpoints, playbook/portfolio APIs, report/CSV export, SPA serving
 │   ├── database.py        # SQLite + SQLAlchemy setup
-│   ├── models.py          # ORM tables & Pydantic schemas
+│   ├── models.py          # ORM tables (Contract, Clause, PlaybookRule, ExtractedField, AnomalyFinding, SMEReviewLog)
 │   ├── parser.py          # PDF, DOCX, TXT extraction & clause segmentation
-│   ├── inference.py       # Dual-mode calibrated risk classifier
-│   ├── seed_data.py       # 3 sample contracts, seed training corpus, 15 SME reviews
+│   ├── inference.py       # Dual-mode calibrated risk classifier + PlaybookRule overrides
+│   ├── extractor.py       # Kira-style structured field extractor
+│   ├── anomaly.py         # Luminance-style portfolio anomaly & playbook breach engine
+│   ├── seed_data.py       # 3 sample contracts, seed training corpus, 15 SME reviews, default PlaybookRules
 │   └── requirements.txt
 ├── ml/
 │   ├── dataset_prep.py    # ContractNLI & CUAD preprocessing and label mapping
@@ -79,5 +85,6 @@ cd frontend; npm run dev
 ├── frontend/              # React + Vite + Tailwind CSS v4 UI
 ├── tests/
 │   └── test_api.py        # End-to-end pytest verification suite
+├── HOW_IT_WORKS.md        # Non-technical & mathematical working guide
 └── run.py                 # Single-command launcher
 ```

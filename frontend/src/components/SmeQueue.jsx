@@ -77,10 +77,10 @@ export default function SmeQueue({ onReviewSubmitted }) {
         <div>
           <div className="flex items-center gap-2">
             <Scale className="h-5 w-5 text-indigo-600" />
-            <h1 className="text-xl font-bold text-slate-900">Legal SME Review Queue</h1>
+            <h1 className="text-xl font-bold text-slate-900">Approval & Legal SME Review Queue</h1>
           </div>
           <p className="text-sm text-slate-500 mt-0.5">
-            Inspect low-confidence (Amber) and user-flagged clauses, validate AI reasoning, and submit authoritative verdicts.
+            Inspect low-confidence (Amber), anomaly-flagged, and user-escalated clauses, verify extracted fields, and submit authoritative verdicts.
           </p>
         </div>
 
@@ -232,6 +232,43 @@ export default function SmeQueue({ onReviewSubmitted }) {
                       ))}
                     </div>
                   </div>
+
+                  {/* Clause-Linked Anomalies & Extracted Fields */}
+                  {(item.clause_anomalies?.length > 0 || item.clause_extracted_fields?.length > 0) && (
+                    <div className="rounded-lg border border-slate-200 p-3.5 bg-slate-50/70 space-y-2.5">
+                      {item.clause_anomalies?.map((anom) => (
+                        <div key={anom.id} className="rounded border border-rose-200 bg-rose-50/60 p-2 text-xs">
+                          <span className="font-bold text-rose-900">[{anom.anomaly_type}] {anom.title}: </span>
+                          <span className="text-rose-800">{anom.description}</span>
+                        </div>
+                      ))}
+                      {item.clause_extracted_fields?.map((f) => (
+                        <div
+                          key={f.id}
+                          className="flex items-center justify-between gap-2 rounded border border-slate-200 bg-white p-2 text-xs"
+                        >
+                          <div>
+                            <span className="font-semibold text-slate-600">{f.field_name}: </span>
+                            <span className="font-bold text-slate-900">{f.extracted_value}</span>
+                          </div>
+                          {f.verified_by_sme ? (
+                            <span className="text-[11px] font-semibold text-emerald-700">Verified</span>
+                          ) : (
+                            <button
+                              type="button"
+                              onClick={async () => {
+                                await api.verifyExtractedField(f.id);
+                                await loadQueue(statusFilter);
+                              }}
+                              className="rounded bg-indigo-50 border border-indigo-200 px-2 py-0.5 text-[11px] font-semibold text-indigo-700 hover:bg-indigo-100 cursor-pointer"
+                            >
+                              Verify Span
+                            </button>
+                          )}
+                        </div>
+                      ))}
+                    </div>
+                  )}
                 </div>
 
                 {/* Right 5 Cols: SME Decision Panel */}

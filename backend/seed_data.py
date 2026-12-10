@@ -589,3 +589,81 @@ def seed_initial_evaluation_data(db: Session) -> None:
         )
 
     db.commit()
+
+
+DEFAULT_PLAYBOOK_EXTRAS: Dict[str, Dict[str, object]] = {
+    "Standard / Safe": {
+        "preferred_position": "Mutual 12-month fee cap, balanced boilerplate, 30-day termination for convenience.",
+        "max_notice_days": None,
+        "keywords": ["entire agreement", "severability", "force majeure", "preceding twelve"],
+    },
+    "Confidentiality Scope": {
+        "preferred_position": "Mutual confidentiality with standard public-domain exclusions and 3–5 yr survival.",
+        "max_notice_days": None,
+        "keywords": ["confidential information", "receiving party", "protective order"],
+    },
+    "Governing Law & Venue": {
+        "preferred_position": "Neutral domestic law (Delaware, New York, or California) with mutual venue.",
+        "max_notice_days": None,
+        "keywords": ["governed by", "laws of the state", "exclusive jurisdiction"],
+    },
+    "Uncapped Liability": {
+        "preferred_position": "Never accept uncapped buyer liability; require mutual 12-month fee cap.",
+        "max_notice_days": None,
+        "keywords": ["unlimited and uncapped", "no ceiling", "unlimited liability"],
+    },
+    "One-Sided Indemnification": {
+        "preferred_position": "Indemnification must be mutual, including Vendor IP infringement indemnity.",
+        "max_notice_days": None,
+        "keywords": ["zero indemnification", "unilaterally indemnify", "sole expense defend"],
+    },
+    "Perpetual Data License": {
+        "preferred_position": "Customer owns Customer Data; strictly prohibit perpetual AI/ML model training.",
+        "max_notice_days": None,
+        "keywords": ["perpetual", "train artificial intelligence", "machine learning models"],
+    },
+    "Auto-Renewal": {
+        "preferred_position": "Reject multi-year auto-renewal; require <= 30 days non-renewal notice window.",
+        "max_notice_days": 30,
+        "keywords": ["automatically renew", "auto-renew", "price uplift"],
+    },
+    "Non-Compete / Exclusivity": {
+        "preferred_position": "No vendor exclusivity or post-termination non-compete covenants.",
+        "max_notice_days": None,
+        "keywords": ["exclusive provider", "not to compete", "exclusivity"],
+    },
+    "IP Ownership & Assignment": {
+        "preferred_position": "Each party retains Background IP; Customer owns paid custom deliverables.",
+        "max_notice_days": None,
+        "keywords": ["irrevocably assigns", "work made for hire", "sole and exclusive property"],
+    },
+}
+
+
+def seed_default_playbook_rules(db: Session, force_reset: bool = False) -> None:
+    """Populate user-editable PlaybookRule rows from CATEGORY_META if empty (or reset)."""
+    from backend.models import PlaybookRule
+
+    if force_reset:
+        db.query(PlaybookRule).delete()
+        db.flush()
+
+    existing = {r.category_name for r in db.query(PlaybookRule).all()}
+    for cat_name, meta in CATEGORY_META.items():
+        if cat_name in existing:
+            continue
+        extras = DEFAULT_PLAYBOOK_EXTRAS.get(cat_name, {})
+        db.add(
+            PlaybookRule(
+                category_name=cat_name,
+                default_level=meta["default_level"],
+                preferred_position=str(extras.get("preferred_position", "")),
+                explanation=meta["explanation"],
+                fallback_clause=meta["fallback"],
+                max_notice_days=extras.get("max_notice_days"),
+                keywords_json=json.dumps(extras.get("keywords", [])),
+                is_active=True,
+                is_custom=False,
+            )
+        )
+    db.commit()

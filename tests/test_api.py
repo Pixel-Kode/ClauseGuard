@@ -5,6 +5,7 @@ from __future__ import annotations
 import io
 import os
 import tempfile
+import zipfile
 from pathlib import Path
 
 import pytest
@@ -54,7 +55,7 @@ def test_health_and_samples_routes(client: TestClient):
     samples = res_samples.json()["samples"]
     assert len(samples) == 3
 
-    for route in ["/", "/sme-queue", "/evaluation", "/help"]:
+    for route in ["/", "/portfolio", "/playbook", "/sme-queue", "/evaluation", "/help"]:
         page = client.get(route)
         assert page.status_code == 200
 
@@ -178,3 +179,98 @@ def test_hitl_sme_escalation_verdict_and_evaluation_metrics(client: TestClient):
     html_res = client.get(f"/api/contracts/{contract_id}/report?format=html")
     assert html_res.status_code == 200
     assert "<html" in html_res.text
+
+
+def test_playbook_rules_extracted_fields_anomalies_and_zip_portfolio(client: TestClient):
+    # 1. Verify default 9 PlaybookRule entries exist and edit Auto-Renewal max_notice_days
+    pb_res = client.get("/api/playbook")
+    assert pb_res.status_code == 200
+    rules = pb_res.json()
+    assert len(rules) >= 9
+    auto_rule = next(r for r in rules if r["category_name"] == "Auto-Renewal")
+    assert auto_rule["max_notice_days"] == 30
+
+    # Create a custom keyword rule for Sanctions / OFAC
+    create_res = client.post(
+        "/api/playbook",
+        json={
+            "category_name": "Export & Sanctions Risk",
+            "default_level": "Red",
+            "preferred_position": "Mutual compliance with OFAC sanctions.",
+            "explanation": "Unilateral sanctions indemnity detected.",
+            "fallback_clause": "Both parties shall comply with applicable export laws.",
+            "keywords": ["ofac", "sanctions"],
+            "is_active": True,
+        },
+    )
+    assert create_res.status_code == 200
+    custom_id = create_res.json()["id"]
+
+    # Analyze a contract containing the custom keyword + Sample 1 terms
+    custom_text = (
+        SAMPLE_CONTRACTS[0]["text"]
+        + "\n\n9. Sanctions Compliance\nCustomer bears sole liability for any OFAC sanctions violation."
+    )
+    analyzed = client.post(
+        "/api/contracts/analyze",
+        json={
+            "title": "Playbook & Anomaly Test MSA",
+            "contract_type": "Vendor MSA",
+            "text": custom_text,
+            "confidence_threshold": 0.85,
+        },
+    )
+    assert analyzed.status_code == 200
+    body = analyzed.json()
+
+    # Custom PlaybookRule matched
+    categories = {c["risk_category"] for c in body["clauses"]}
+    assert "Export & Sanctions Risk" in categories
+
+    # Kira-style ExtractedFields populated
+    field_names = {f["field_name"] for f in body["extracted_fields"]}
+    assert "Governing Law" in field_names
+    assert "Liability Cap" in field_names
+    assert "Renewal Notice Window" in field_names
+
+    # Verify ExtractedField endpoint works
+    first_field_id = body["extracted_fields"][0]["id"]
+    ver_res = client.post(f"/api/extracted-fields/{first_field_id}/verify")
+    assert ver_res.status_code == 200
+    assert ver_res.json()["verified_by_sme"] is True
+
+    # Luminance-style AnomalyEngine populated (Playbook Breach 90d > 30d + Missing Safeguard + Deviation)
+    anomaly_types = {a["anomaly_type"] for a in body["anomalies"]}
+    assert "Playbook Breach" in anomaly_types
+    assert "Missing Safeguard" in anomaly_types
+
+    # Clean up custom rule and verify reset works
+    del_res = client.delete(f"/api/playbook/{custom_id}")
+    assert del_res.status_code == 200
+
+    # 2. Test Batch ZIP Portfolio Upload
+    zip_buf = io.BytesIO()
+    with zipfile.ZipFile(zip_buf, "w", zipfile.ZIP_DEFLATED) as zf:
+        zf.writestr("zip_contract_a.txt", SAMPLE_CONTRACTS[1]["text"])
+        zf.writestr("zip_contract_b.txt", SAMPLE_CONTRACTS[2]["text"])
+    zip_buf.seek(0)
+
+    zip_res = client.post(
+        "/api/portfolio/upload-zip",
+        files={"file": ("contracts_bundle.zip", zip_buf.getvalue(), "application/zip")},
+        data={"contract_type": "Mutual NDA", "confidence_threshold": "0.85"},
+    )
+    assert zip_res.status_code == 200
+    zip_data = zip_res.json()
+    assert zip_data["processed_count"] == 2
+
+    # 3. Verify Portfolio overview & CSV export
+    port_res = client.get("/api/portfolio")
+    assert port_res.status_code == 200
+    assert port_res.json()["total_contracts"] >= 3
+    assert port_res.json()["total_extracted_fields"] >= 5
+
+    port_csv = client.get("/api/portfolio/export")
+    assert port_csv.status_code == 200
+    assert "text/csv" in port_csv.headers["content-type"]
+    assert "zip_contract_a.txt" in port_csv.text

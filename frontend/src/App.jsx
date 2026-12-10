@@ -1,16 +1,29 @@
 import React, { useEffect, useState } from 'react';
-import { Shield, FileSearch, Scale, BarChart3, HelpCircle, Cpu } from 'lucide-react';
+import {
+  Shield,
+  FileSearch,
+  Scale,
+  BarChart3,
+  HelpCircle,
+  Cpu,
+  FolderArchive,
+  BookMarked,
+} from 'lucide-react';
 import { api } from './api';
 import ContractScreener from './components/ContractScreener';
+import PortfolioExplorer from './components/PortfolioExplorer';
+import PlaybookStudio from './components/PlaybookStudio';
 import SmeQueue from './components/SmeQueue';
 import EvaluationDashboard from './components/EvaluationDashboard';
 import HelpMethodology from './components/HelpMethodology';
 
 const NAV_ITEMS = [
-  { path: '/', label: 'Contract Screener', icon: FileSearch },
-  { path: '/sme-queue', label: 'Legal SME Queue', icon: Scale },
-  { path: '/evaluation', label: 'Evaluation Dashboard', icon: BarChart3 },
-  { path: '/help', label: 'Help & Methodology', icon: HelpCircle },
+  { path: '/', label: 'Intake Screener', icon: FileSearch },
+  { path: '/portfolio', label: 'Portfolio & Batch', icon: FolderArchive },
+  { path: '/playbook', label: 'Playbook Studio', icon: BookMarked },
+  { path: '/sme-queue', label: 'Approval Queue', icon: Scale },
+  { path: '/evaluation', label: 'Evaluation', icon: BarChart3 },
+  { path: '/help', label: 'Help & Guide', icon: HelpCircle },
 ];
 
 export default function App() {
@@ -161,6 +174,17 @@ export default function App() {
             onQueueChanged={refreshStatus}
           />
         )}
+        {route === '/portfolio' && (
+          <PortfolioExplorer
+            onOpenContract={async (contractId) => {
+              const loaded = await api.getContract(contractId);
+              setActiveContract(loaded);
+              navigate('/');
+            }}
+            onQueueChanged={refreshStatus}
+          />
+        )}
+        {route === '/playbook' && <PlaybookStudio />}
         {route === '/sme-queue' && (
           <SmeQueue
             onReviewSubmitted={() => {

@@ -57,6 +57,14 @@ Think of it like **airport security screening**:
 
 ---
 
+### 1.5 Portfolio ZIPs, Dynamic Playbook Rules & Anomaly Alerts (New Capabilities)
+- **User-Editable Playbook Studio (`/playbook`):** Instead of hardcoding company rules in code, legal/business users can edit each rule's risk stance (`Green`/`Red`), fallback wording, maximum notice window (e.g., `30 days` for auto-renewal), or add custom keyword-triggered rules in the UI—and screening respects changes immediately without retraining.
+- **Portfolio & Batch ZIP Explorer (`/portfolio`):** Users can upload a `.zip` archive or folder of PDF/DOCX/TXT contracts (or load the 3-contract demo portfolio) via `POST /api/portfolio/upload-zip` to extract structured key fields (*Governing Law, Liability Cap, Renewal Notice Window, Confidentiality Survival, Data/AI Training Rights, Indemnification Posture*) into a searchable comparison table and CSV export.
+  - *Training Dataset vs. User Portfolio Corpus:* **ContractNLI / CUAD** teach the AI model how to classify clauses; the **ZIP/folder** you upload is your unlabeled *analysis corpus* that ClauseGuard screens, extracts fields from, and uses as a baseline for anomaly detection.
+- **Anomaly Engine:** Every screened contract is compared against your portfolio baseline and Playbook limits to flag **Playbook Breaches** (e.g., 90-day renewal notice vs. 30-day limit), **Missing Safeguards** (e.g., missing Governing Law or Vendor MSA Data Deletion), **Portfolio Deviations**, and **Numeric Outliers**.
+
+---
+
 ## Part 2: Technical & Mathematical Specification (For Academic & ML Review)
 
 ### 2.1 System Architecture & Execution Pipeline
@@ -65,9 +73,11 @@ ClauseGuard HITL is structured as a decoupled full-stack system with zero-CORS S
 | Layer | File(s) | Responsibility |
 | :--- | :--- | :--- |
 | **Ingestion & Segmentation** | `backend/parser.py` | Extracts raw text from `.pdf` (`pypdf`), `.docx` (`python-docx`, including tables), and `.txt`; segments clauses via hierarchical regex (`SECTION`/`ARTICLE`/`CLAUSE`, multi-level numbering, all-caps titles) and merges orphan headings. |
-| **Inference Engine** | `backend/inference.py` | `DualModeInferenceEngine` supporting `instant` (CPU TF-IDF + Logistic Regression) and `legalbert` (`nlpaueb/legal-bert-base-uncased`) with temperature-scaled probabilities and selective abstention (`Amber`). |
-| **API & Triage State** | `backend/main.py` | FastAPI endpoints for document analysis, dynamic threshold re-routing, manual escalation, SME verdict logging, live confusion-matrix telemetry, and Markdown/HTML/CSV exports. |
-| **Persistence** | `backend/database.py`, `backend/models.py` | SQLAlchemy ORM over SQLite (`Contract`, `Clause`, `SMEReviewLog`), preserving raw AI predictions alongside final SME ground-truth verdicts. |
+| **Inference Engine** | `backend/inference.py` | `DualModeInferenceEngine` supporting `instant` (CPU TF-IDF + Logistic Regression) and `legalbert` (`nlpaueb/legal-bert-base-uncased`) with temperature-scaled probabilities, live `PlaybookRule` overrides, and selective abstention (`Amber`). |
+| **Structured Field Extraction** | `backend/extractor.py` | Extracts key commercial metadata spans (`Governing Law`, `Liability Cap`, `Renewal Term`, `Renewal Notice Window`, `Confidentiality Survival`, `Payment Terms`, `Data & AI Training Rights`, `Indemnification Posture`) with normalized numeric values. |
+| **Portfolio Anomaly Engine** | `backend/anomaly.py` | Compares each screened contract against SQLite portfolio norms & playbook limits, surfacing `Playbook Breach`, `Missing Safeguard`, `Portfolio Deviation`, and `Numeric Outlier` findings. |
+| **API & Triage State** | `backend/main.py` | FastAPI endpoints for single/batch/ZIP document screening, dynamic threshold re-routing, Playbook CRUD, SME verdict logging, live confusion-matrix telemetry, and Markdown/HTML/CSV exports. |
+| **Persistence** | `backend/database.py`, `backend/models.py` | SQLAlchemy ORM over SQLite (`Contract`, `Clause`, `PlaybookRule`, `ExtractedField`, `AnomalyFinding`, `SMEReviewLog`). |
 | **ML Training Pipeline** | `ml/dataset_prep.py`, `ml/train_model.py` | Downloads/maps ContractNLI & CUAD to a unified 9-class taxonomy, fine-tunes Legal-BERT with class-weighted loss, and calibrates logits via post-hoc Temperature Scaling. |
 
 ---
@@ -181,6 +191,19 @@ All dashboard metrics are computed live from SQLite (`Clause` and `SMEReviewLog`
 
 ```math
 M_{u,v} = \sum_{i \in R} \mathbb{I}\!\left[\hat{y}_{\text{routed}, i} = u \;\land\; y_{\text{SME}, i} = v\right]
+```
+
+#### F. User-Editable PlaybookRules, ExtractedFields & Anomaly Engine
+1. **Dynamic `PlaybookRule` Table (`backend/models.py`, `/api/playbook`):** Moves risk policy out of static code into SQLite. Each rule stores `default_level` (`Green` | `Red`), `preferred_position`, `explanation`, `fallback_clause`, an optional numeric threshold `max_notice_days` (default `30` for `Auto-Renewal`), and optional custom `keywords`. At screening time, `DualModeInferenceEngine.predict_clause()` loads active `PlaybookRule` rows so policy edits take effect immediately without retraining.
+2. **Structured `ExtractedField` Extraction (`backend/extractor.py`):** Extracts normalized spans (e.g., `Renewal Notice Window = 90` days, `Liability Cap`, `Governing Law`, `Confidentiality Survival`, `Payment Terms`, `Data & AI Training Rights`, `Indemnification Posture`) across single uploads or `.zip` / multi-file batches (`/api/portfolio/upload-zip`, `/api/portfolio/upload-batch`) for cross-contract filtering and CSV export.
+3. **Portfolio `AnomalyFinding` Engine (`backend/anomaly.py`):** Evaluates four quantitative checks per contract:
+   - *Playbook Breach:* Triggers when an extracted numeric parameter exceeds its `PlaybookRule` limit (e.g., `Renewal Notice Window` $`> \text{max\_notice\_days}`$).
+   - *Missing Safeguard:* Flags agreements lacking expected protections (e.g., missing Governing Law or missing Vendor MSA Data Deletion obligation).
+   - *Portfolio Deviation:* Compares high-risk clause occurrence against empirical non-Red clause share across previously screened contracts in SQLite.
+   - *Numeric Outlier:* For any numeric extracted field with $`\ge 2`$ peer contracts in the portfolio, flags values whose relative deviation from the portfolio median $`M`$ exceeds $`75\%`$:
+
+```math
+\frac{\left|v - M_{\text{portfolio}}\right|}{M_{\text{portfolio}}} \ge 0.75
 ```
 
 ---
